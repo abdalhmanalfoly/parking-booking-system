@@ -20,6 +20,19 @@
 | `npm run lint --prefix client` | **0 errors**, 2 known `react-refresh/only-export-components` warnings in `AuthContext.tsx` |
 | Live app | `GET /api/health` → `{"status":"ok","dailyRateEgp":10}`; `/login`, `/app`, `/admin` serve 200 |
 
+## Final results after this audit (all re-run)
+
+| Command | Result |
+|---|---|
+| `npm test --prefix server` | **59 passed (6 files)** — added `simulation.test.ts` + admin socket lifecycle assertions |
+| `npm test --prefix client` | **98 passed (16 files)** — added simulation isolation, dynamic-rate, nullable-duration tests |
+| `npm run typecheck --prefix client` | **0 errors** |
+| `npm run lint --prefix client` | **0 errors**, same 2 known warnings |
+| `npm run build --prefix client` | **PASS** (172 modules) |
+| `npm run typecheck --prefix server` + `npm run build --prefix server` | **PASS** (after F7 fix) |
+| Fresh DB (`migrate deploy` → seed → `verify:db` → seed → `verify:db`) | **PASS**, seed idempotent |
+| Real-backend e2e smoke on a fresh DB (port 4001) | **ALL CHECKS PASSED** |
+
 ## 1. Repository & phase-artifact audit
 
 - [x] Full tracked file list inspected (`git ls-files`).
@@ -30,14 +43,15 @@
 
 ### Findings to fix in this audit
 
-| # | Finding | Location | Severity |
-|---|---|---|---|
-| F1 | Daily rate is hardcoded to `10` in the booking confirmation UI, while the backend rate is configurable (`DAILY_RATE_EGP`) and exposed via `GET /api/health`. | `client/src/features/booking-create/BookingConfirmation.tsx` | Medium (display could lie) |
-| F2 | `AdminTransaction.durationSeconds` is typed `number`, but cancelled bookings have `null` duration. Runtime renders `formatDuration(null)` → `0s`. | `client/src/shared/types.ts`, `client/src/features/admin/AdminTransactions.tsx` | Medium (wrong display/type) |
-| F3 | `server/API.md` is titled “Phase 2” and does not describe the final API/behaviour set as delivered. | `server/API.md` | Low (docs) |
-| F4 | `README.md` verification block predates this audit and does not include simulation-isolation / fresh-DB / final journey evidence. | `README.md` | Low (docs) |
-| F5 | No explicit automated proof that running/resetting the simulation never calls the backend or touches operational tables. | `client/src/features/admin/AdminSimulation.tsx`, `client/src/features/parking-scene/simulation.ts` | Medium (acceptance requirement) |
-| F6 | Admin realtime coverage exists for `booking:created`; explicit admin assertions for `booking:cancelled`, `booking:completed`, `space-closed`, `space-reopened` are thin. | `server/tests/realtime.test.ts` | Low (test gap) |
+| # | Finding | Location | Severity | Status |
+|---|---|---|---|---|
+| F1 | Daily rate is hardcoded to `10` in the booking confirmation UI, while the backend rate is configurable (`DAILY_RATE_EGP`) and exposed via `GET /api/health`. | `client/src/features/booking-create/BookingConfirmation.tsx` | Medium (display could lie) | **Resolved** (`fee9b86`) — reads `GET /health`; test asserts a 25 EGP config is displayed |
+| F2 | `AdminTransaction.durationSeconds` is typed `number`, but cancelled bookings have `null` duration. Runtime renders `formatDuration(null)` → `0s`. | `client/src/shared/types.ts`, `client/src/features/admin/AdminTransactions.tsx` | Medium (wrong display/type) | **Resolved** (`fee9b86`) — type is `number \| null`; cancelled rows render `—`; test added |
+| F3 | `server/API.md` is titled “Phase 2” and does not describe the final API/behaviour set as delivered. | `server/API.md` | Low (docs) | **Resolved** (`fee9b86`) |
+| F4 | `README.md` verification block predates this audit and does not include simulation-isolation / fresh-DB / final journey evidence. | `README.md` | Low (docs) | **Resolved** in the final docs stage |
+| F5 | No explicit automated proof that running/resetting the simulation never calls the backend or touches operational tables. | `client/src/features/admin/AdminSimulation.tsx`, `client/src/features/parking-scene/simulation.ts` | Medium (acceptance requirement) | **Resolved** (`fee9b86`) — runtime no-fetch test + static import/source guard + server boundary test |
+| F6 | Admin realtime coverage exists for `booking:created`; explicit admin assertions for `booking:cancelled`, `booking:completed`, `space-closed`, `space-reopened` are thin. | `server/tests/realtime.test.ts` | Low (test gap) | **Resolved** (`fee9b86`) — full lifecycle test |
+| F7 | `tsc` typecheck/build of the server failed: the `listMyBookings` status filter was a `string`, not assignable to `Prisma.BookingWhereInput`. Tests never caught it because Vitest does not typecheck. | `server/src/modules/bookings/bookings.service.ts` | Low (build) | **Resolved** (`b9671fb`) — typed `Prisma.BookingWhereInput`; behaviour unchanged, typecheck + build pass |
 
 ## 2. Architecture
 
@@ -74,7 +88,7 @@
 - [x] Pricing `ceil(durationSeconds/86400) * dailyRateAtBooking`, integer EGP, snapshot rate.
 - [x] Cancelled bookings keep `finalCost = null`.
 - [x] No payment processing anywhere.
-- [ ] **F1** — booking screen must display the configured rate, not a hardcoded `10`.
+- [x] **F1** — booking screen displays the configured rate (via `GET /api/health`), not a hardcoded `10`.
 
 ## 4. API integration
 
@@ -84,7 +98,7 @@
 - [x] Admin dashboard/locations/spaces/bookings/users/cars/activity/transactions wired.
 - [x] Simulation is client-only and does not call the backend.
 - [x] Error envelope/status handling centralised (`shared/api.ts`, `shared/errors.ts`).
-- [ ] **F2/F3** — fix nullable transaction duration type/render; document final contract.
+- [x] **F2/F3** — nullable transaction duration fixed; `server/API.md` documents the final contract.
 
 ## 5. Socket.IO
 
@@ -94,7 +108,7 @@
 - [x] Reconnect invalidates `locations`, `bookings`, `admin`, `me` (client test).
 - [x] Duplicate events coalesced by debounce; payloads never trusted/cached.
 - [x] Simulation emits no operational events.
-- [ ] **F6** — add explicit admin cancel/complete/close/reopen socket assertions.
+- [x] **F6** — explicit admin cancel/complete/close/reopen socket assertions added.
 
 ## 6. User client
 
@@ -105,7 +119,7 @@
 - [x] Booking history filters, profile, car rename.
 - [x] Loading/empty/error states; network error mapping.
 - [x] Socket updates + reconnect refetch.
-- [ ] **F1** — rate text must reflect backend config.
+- [x] **F1** — rate text reflects backend config (tested with 10 and 25 EGP).
 
 ## 7. Admin dashboard
 
@@ -114,7 +128,7 @@
 - [x] Locations/spaces, close/reopen (server-authoritative transitions + activity log).
 - [x] Active booking monitoring, booking history, users, cars, activity, transactions.
 - [x] Realtime invalidation for admin queries.
-- [ ] **F2** — transaction duration null handling.
+- [x] **F2** — transaction duration null handling fixed and tested.
 
 ## 8. Simulation isolation (critical)
 
@@ -123,7 +137,7 @@
 - [x] Illustrative 2D cars, enter/park/leave animation.
 - [x] Imports no API/backend module; no writes to bookings/spaces/users/cars/logs/stats.
 - [x] Emits no Socket.IO events.
-- [ ] **F5** — add an automated test proving no backend calls while running/resetting.
+- [x] **F5** — automated proof: no backend calls while running/pausing/resetting (runtime test), no API/socket imports or event names (static guard), server boundary stub changes no operational rows.
 
 ## 9. Security (application-level only — not a penetration test)
 
@@ -145,19 +159,19 @@
 - [x] FKs declared; cascade on user→car; car/bookings restricted appropriately.
 - [x] Historical bookings preserved with snapshots.
 - [x] Transactions atomic; failed operations roll back (tests).
-- [ ] Fresh throwaway DB: `migrate deploy` + seed + `verify:db` **to be executed in this audit**.
+- [x] Fresh throwaway DB executed in this audit: `migrate deploy` + seed + `verify:db` twice → all PASS; DB removed afterwards. The user's `dev.db` was not touched.
 - [x] Reset procedure documented (without touching the user's dev DB unless explicitly requested).
 
 ## 11. Tests
 
 - [x] Auth/roles, booking creation, concurrency, cancel/complete boundaries, pricing, transitions, admin authz, socket events, frontend flows.
-- [ ] Add: simulation isolation, admin socket lifecycle completeness, nullable transaction display.
-- [ ] Run the real-backend e2e smoke (`e2e:phase3`, includes a real ~61.5 s wait).
-- [ ] Run production client build.
+- [x] Added: simulation isolation, admin socket lifecycle completeness, nullable transaction display, dynamic daily rate.
+- [x] Ran the real-backend e2e smoke on a fresh DB (`PARKING_API_ORIGIN=http://localhost:4001`, includes a real ~61.5 s wait) → all checks passed.
+- [x] Ran production client build → PASS.
 
 ## 12. Final user journey
 
-- [ ] Execute the full register → book → cancel-in-window → book → reject-cancel → reject-complete → complete → history → admin history → simulation isolation journey with **controlled server time** in tests and a **documented real-time** smoke. Evidence to be recorded in `TEST-REPORT.md`.
+- [x] Executed the full register → book → cancel-in-window → book → reject-cancel → reject-complete → complete → history → admin history → simulation isolation journey with **controlled server time** in tests and a **documented real-time** smoke. Evidence in [`TEST-REPORT.md`](./TEST-REPORT.md).
 
 ## 13. UI & presentation
 
@@ -165,20 +179,20 @@
 - [x] Empty/loading/error states on all data screens.
 - [x] EGP formatting centralised (`formatEgp`).
 - [x] Responsive tables/cards; decorative animation with reduced-motion handling.
-- [ ] Final build + visual/console check to be recorded.
+- [x] Final production build recorded. Honest limit: no tracked automated visual-regression or browser-automation suite; browser layout was checked manually during development, and the UI is covered by Testing Library (jsdom) tests.
 
 ## 14. Documentation
 
 - [x] README covers setup, env, DB, run, tests, limitations.
-- [ ] Update README verification/evidence block.
-- [ ] Update `server/API.md` to final contract.
-- [ ] Produce architecture/DB/API/business-rule/test-report/traceability/delivery docs.
+- [x] Updated README verification/evidence block.
+- [x] Updated `server/API.md` to final contract.
+- [x] Produced architecture/DB/API/business-rule/test-report/traceability/delivery docs under `docs/audit/`.
 
 ## 15. Local demonstration readiness
 
 - [x] One-command install + one-command dev available at root.
 - [x] Exact env template and seed instructions.
-- [ ] Re-verify from a fresh database and record exact commands.
+- [x] Re-verified from a fresh database; exact commands and output recorded in [`TEST-REPORT.md`](./TEST-REPORT.md).
 
 ## 16. Acceptance criteria
 

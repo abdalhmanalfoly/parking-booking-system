@@ -3,19 +3,25 @@
 Local-first modular monolith: **React + Vite + TypeScript client**, **Express + Prisma + SQLite server**,
 **JWT + bcrypt auth**, **Socket.IO** realtime, **Leaflet** map.
 
-> **Verification status (this branch):** everything below marked "verified" was actually run in this environment.
-> No claim here is made for anything not executed. See [Verify](#verify-run-the-checks).
+> **Verification status (this branch):** everything below marked "verified" was actually run in this environment
+> on 2026-12-04. No claim here is made for anything not executed. Full evidence:
+> [`docs/audit/TEST-REPORT.md`](docs/audit/TEST-REPORT.md).
 
-- **Backend tests:** `npm test --prefix server` → **55 passed (5 suites)** (`pricing`, `auth`, `bookings`, `admin`, `realtime`).
+- **Backend tests:** `npm test --prefix server` → **59 passed (6 suites)** (`pricing`, `auth`, `bookings`, `admin`, `realtime`, `simulation`).
+- **Server typecheck + build:** `npm run typecheck --prefix server` and `npm run build --prefix server` → **both pass** (a pre-existing type error was fixed in this branch).
 - **Client typecheck:** `npm run typecheck --prefix client` → **0 errors**.
 - **Client lint:** `npm run lint --prefix client` → **0 errors** (2 pre-existing `react-refresh/only-export-components` warnings in `AuthContext.tsx`).
-- **Client tests:** `npm test --prefix client` → **90 passed (14 files, Vitest + Testing Library)**.
-- **DB:** `npm run db:init` (migrate + seed) → 5 locations × 10 spaces + admin; `npm run verify:db` → all PASS.
-- **Real-backend smoke (headless Chromium, `npm run dev`, no mocks):** register → locations → choose a space →
-  **Confirm → car animation → lands `/app/active` with the car in the bay** → **cancel within 60 s (no charge)** →
-  **complete after 60 s (no payment processed)** → **admin login → `/admin`** (Overview/Spaces/Bookings/Activity/
-  Users/Cars/Transactions/Simulation) → admin **close/reopen** space. A **USER token gets 403** on every `/admin` API;
-  **ADMIN gets 200**. Screenshots in [`docs/screenshots/`](docs/screenshots/).
+- **Client tests:** `npm test --prefix client` → **98 passed (16 files, Vitest + Testing Library)**.
+- **Client production build:** `npm run build --prefix client` → **PASS** (172 modules).
+- **DB from zero:** `prisma migrate deploy` → seed → `npm run verify:db` → seed again → `verify:db` on a **separate throwaway DB** →
+  **all PASS**, seed is idempotent (5 locations, 50 spaces, 10 per location, 2/2 partial unique indexes, 0 FK violations).
+- **Real-backend smoke (`npm run e2e:phase3`, no mocks):** a Node script that drives the real Express + SQLite + Socket.IO backend,
+  including a **real 61.5 s wait**. On a fresh DB it covered: register/login, 5 locations × 10 spaces, book, cancel ≤60 s,
+  reject cancel / allow complete after 60 s, cost snapshot, conflicts, auth, history filters and socket events →
+  **`E2E: ALL CHECKS PASSED`**. It is an API/DB/socket smoke, **not** a browser automation suite.
+- **UI:** covered by Testing Library (jsdom) component/page tests + manual checks. No tracked Playwright/Cypress or visual-regression suite.
+- **Simulation isolation:** runtime test proves **zero backend calls** while running/pausing/resetting; a static guard proves no API/socket imports;
+  a server test proves the simulation status endpoint changes no operational rows.
 
 ## Prerequisites
 Node.js 20+ and npm. Prisma >= 6.2 (SQLite enum support). A POSIX shell. (Tested on Node 26 / npm 12.)
@@ -39,6 +45,16 @@ npm run verify:db            # counts, partial unique indexes, FK check
 npm run dev                  # server :4000 + client :5173 (Vite proxies /api and /socket.io -> :4000)
 ```
 Seeded admin (local only): `admin@parking.local` / `SEED_ADMIN_PASSWORD` from `server/.env` (default `ChangeMe-Local-123`).
+
+### Reset the database (destructive — wipes users and bookings)
+Only when you explicitly want a clean demo; stop the servers first.
+```bash
+cd server && npx prisma migrate reset --force   # drop + re-migrate + re-seed
+# or delete the file and rebuild:
+# rm -f server/prisma/dev.db* && npm run db:init && npm run verify:db
+```
+Re-seeding without wiping (`npm run db:seed --prefix server`) is idempotent and never resets a live space status.
+Audit and e2e checks use **separate throwaway DB files**, so `dev.db` is never modified by tests.
 
 ## Frontend (client/)
 React 18 + Vite 5 + TypeScript 5.9, **react-router-dom**, **@tanstack/react-query**, **socket.io-client**, Leaflet.
@@ -78,14 +94,14 @@ events are notifications only, never trusted; refetch on reconnect). Auth = bear
 ```bash
 npm run typecheck --prefix client        # tsc -b --noEmit
 npm run lint --prefix client             # eslint .   (0 errors; 2 known warnings)
-npm test --prefix client                 # vitest run (all green)
+npm test --prefix client                 # vitest run (98 tests)
 npm run build --prefix client            # production build
 # backend
-npm test --prefix server                 # vitest run (builds throwaway prisma/test.db; never touches dev.db)
+npm test --prefix server                 # vitest run (59 tests; builds throwaway prisma/test.db; never touches dev.db)
 npm run typecheck --prefix server
+npm run build --prefix server
 npm run verify:db                        # DB invariants
-npm run typecheck                        # root convenience
-# optional real-backend e2e (needs `npm run dev` + seeded DB):
+# optional real-backend e2e (needs `npm run dev` + seeded DB; real 61.5 s wait):
 npm run e2e:phase3 --prefix client       # PARKING_API_ORIGIN to override origin (default http://localhost:4000)
 ```
 
@@ -123,10 +139,14 @@ A USER token calling `GET /api/admin/ping` (or any `/admin/*`) returns **403**. 
 - **No server-side occupancy time-series**; AdminOverview history is a client rolling buffer.
 - **Admin Simulation** is a client-only demo; backend `/admin/simulation/status` is a boundary stub.
 - **Demo data** locations/coordinates are placeholders, not verified real facilities. OSM tiles are external.
+- **No tracked browser automation / visual regression.** UI is covered by Testing Library (jsdom) tests and manual checks; the e2e smoke covers API/DB/Socket.IO only.
+- **No payments/refunds/invoices**: `finalCost` / admin revenue are lifecycle cost records.
 - **Occupancy `parking-activity`** (current) + dashboard snapshot are live; not a historical log.
 - Frontend guards are UX only; **backend always enforces authz**. ADMIN role only via seed; no ADMIN self-assignment; profile PATCH only `name`.
 - SQLite single-writer; in-process write queue; run a single backend process. `totalBilledEgp` etc. read from committed snapshots.
 
 ---
 
-Endpoint reference: [`server/API.md`](server/API.md). Original phase docs under `docs/`.
+Endpoint reference: [`server/API.md`](server/API.md). Final audit and delivery documentation:
+[`docs/audit/`](docs/audit/) — requirements audit, architecture/DB/business rules, test report,
+traceability matrix, final delivery report. Screenshots: [`docs/screenshots/`](docs/screenshots/).
