@@ -1,15 +1,24 @@
-# Parking Booking & Management System — Phase 1 (Foundation) + Phase 2 (Backend & Booking Engine)
+# Parking Booking & Management System
 
-> **Verification status: NOT RUN.** This code (Phases 1 and 2) was written in a sandbox with no network access, so
-> `npm install`, migrations, the seed, the servers, and the **Phase 2 test suite were never executed**. Nothing here is
-> claimed to pass. Follow "Verify" below to run the Phase 1 acceptance checks on your machine and
-> report any failures.
+Local-first modular monolith: **React + Vite + TypeScript client**, **Express + Prisma + SQLite server**,
+**JWT + bcrypt auth**, **Socket.IO** realtime, **Leaflet** map.
 
-Local-first modular monolith: React + Vite (TypeScript) client, Express + Prisma + SQLite server,
-JWT + bcrypt auth, Socket.IO, Leaflet (dependency installed; map UI comes in Phase 2).
+> **Verification status (this branch):** everything below marked "verified" was actually run in this environment.
+> No claim here is made for anything not executed. See [Verify](#verify-run-the-checks).
+
+- **Backend tests:** `npm test --prefix server` → **55 passed (5 suites)** (`pricing`, `auth`, `bookings`, `admin`, `realtime`).
+- **Client typecheck:** `npm run typecheck --prefix client` → **0 errors**.
+- **Client lint:** `npm run lint --prefix client` → **0 errors** (2 pre-existing `react-refresh/only-export-components` warnings in `AuthContext.tsx`).
+- **Client tests:** `npm test --prefix client` → **90 passed (14 files, Vitest + Testing Library)**.
+- **DB:** `npm run db:init` (migrate + seed) → 5 locations × 10 spaces + admin; `npm run verify:db` → all PASS.
+- **Real-backend smoke (headless Chromium, `npm run dev`, no mocks):** register → locations → choose a space →
+  **Confirm → car animation → lands `/app/active` with the car in the bay** → **cancel within 60 s (no charge)** →
+  **complete after 60 s (no payment processed)** → **admin login → `/admin`** (Overview/Spaces/Bookings/Activity/
+  Users/Cars/Transactions/Simulation) → admin **close/reopen** space. A **USER token gets 403** on every `/admin` API;
+  **ADMIN gets 200**. Screenshots in [`docs/screenshots/`](docs/screenshots/).
 
 ## Prerequisites
-Node.js 20+ (written against 22) and npm. Prisma must be **>= 6.2** (SQLite enum support).
+Node.js 20+ and npm. Prisma >= 6.2 (SQLite enum support). A POSIX shell. (Tested on Node 26 / npm 12.)
 
 ## Setup (exact steps)
 ```bash
@@ -17,130 +26,107 @@ Node.js 20+ (written against 22) and npm. Prisma must be **>= 6.2** (SQLite enum
 npm install                  # root (concurrently)
 npm run install:all          # server + client
 
-# 2. configure
+# 2. configure server
 cp server/.env.example server/.env
-#   edit server/.env: set JWT_SECRET (long random) and SEED_ADMIN_PASSWORD
+#   edit server/.env: set a long random JWT_SECRET and SEED_ADMIN_PASSWORD
+#   DATABASE_URL="file:./dev.db" (default), PORT=4000, CLIENT_ORIGIN=http://localhost:5173
 
-# 3. create the initial migration, adding the DB-level constraints
-cd server
-npx prisma migrate dev --name init --create-only
-#   Open the generated prisma/migrations/<timestamp>_init/migration.sql and APPEND the
-#   contents of prisma/sql/active_booking_constraints.sql to the end of it.
-npx prisma migrate dev       # applies it and generates the client
-npx prisma db seed           # 5 locations, 50 spaces, admin account
-cd ..
+# 3. database (migration is committed in server/prisma/migrations/)
+npm run db:init              # prisma migrate dev + db seed (5 locations, 50 spaces, admin from env)
+npm run verify:db            # counts, partial unique indexes, FK check
 
 # 4. run
-npm run dev                  # server :4000 + client :5173
+npm run dev                  # server :4000 + client :5173 (Vite proxies /api and /socket.io -> :4000)
 ```
-Commit `server/prisma/migrations/` afterwards. After that, `npm run db:init` (migrate + seed) works on fresh clones.
+Seeded admin (local only): `admin@parking.local` / `SEED_ADMIN_PASSWORD` from `server/.env` (default `ChangeMe-Local-123`).
 
-## Verify (Phase 1 acceptance)
+## Frontend (client/)
+React 18 + Vite 5 + TypeScript 5.9, **react-router-dom**, **@tanstack/react-query**, **socket.io-client**, Leaflet.
+Hand-written CSS with semantic design tokens (`src/app/styles.css`); no CSS framework; no new colours/fonts in admin.
+State: TanStack Query (`src/lib/query.ts` key factory) + a Socket.IO→invalidation bridge (`src/features/realtime/RealtimeSync.tsx`;
+events are notifications only, never trusted; refetch on reconnect). Auth = bearer JWT in `localStorage["parking_token"]`.
+
+### Redesigned UI features
+- **New icon set** — inline-SVG `Icon` (`src/shared/icons.tsx` + `src/shared/icon-names.ts`), `aria-hidden`, `currentColor`, no icon font/emoji.
+- **Parking-lot car animation** — `src/features/parking-scene/*`; car drives into the bay on Confirm (`src/features/booking-create/BookingScene.tsx`),
+  and on `/app/active` the user's car is **in the bay**; also powers admin Spaces + a client-only **Simulation** demo.
+- **Accessibility / motion** — animations are **decorative only** (`aria-hidden`), every fact is also text; **status is never colour-only**
+  (`StatusBadge` = colour + text + icon); **`prefers-reduced-motion`** snaps cars to final pose (global CSS rule); focus-visible; labelled controls; confirmation dialogs.
+- **Admin dashboards** (`src/features/admin/`, behind `RoleRoute role="ADMIN"`, server also enforces ADMIN; a USER token gets 403):
+  - **AdminOverview** — live occupancy (GET `/admin/dashboard` + `/locations`) **+ Total Revenue** (`totalBilledEgp`, EGP, completed bookings, not payments)
+    **+ Active Bookings** (`bookings.active`) **+ occupancy-history chart** + per-location occupancy. The chart is a **client-side rolling sample**
+    of `/admin/dashboard.occupancyPercent` (the server has **no time-series occupancy endpoint**); loading/empty/error + retry.
+  - **AdminSpaces** — live lot + paged grid; **Close** (AVAILABLE→CLOSED) / **Reopen** (CLOSED→AVAILABLE) buttons with **confirmation + error handling**,
+    honouring transition rules: an **OCCUPIED space cannot be closed** (`SPACE_OCCUPIED`/`INVALID_STATUS_TRANSITION` surfaced; server-authoritative).
+  - **AdminBookings** — table over GET `/admin/bookings` (paged `?status&userId&locationId&page&pageSize`; `{items,total,page,pageSize}`); loading/empty/error + pagination.
+  - **AdminActivity** — table over GET `/admin/activity` (paged `?action&entityType&actorId&page&pageSize`); loading/empty/error + pagination.
+  - **AdminUsers** — table over GET `/admin/users` (paged; never exposes password hash); loading/empty/error + pagination.
+  - **AdminCars** — table over GET `/admin/cars` (paged, with owner); loading/empty/error + pagination.
+  - **AdminTransactions** — table over GET `/admin/transactions` (paged completed/cancelled + cost records; **not payments**); loading/empty/error + pagination.
+  - **AdminSimulation** — client-only parking-scene demo; never touches bookings/spaces.
+- **Booking flow** — register → locations/map → choose available space → Confirm (car animation) → `/app/active` (live server-clock timer; cancel ≤60 s, complete >60 s; cancel → no charge; complete → integer EGP, no payment).
+- **Realtime** — `booking:created`/`booking:cancelled`/`booking:completed`, `parking:space-status-updated`, `parking:space-closed`, `parking:space-reopened` invalidate queries (incl. admin).
+
+### Frontend configuration (environment variables)
+- **`VITE_API_URL`** — backend origin for REST `/api` + Socket.IO. **Default empty = same origin** (Vite dev proxy in dev; reverse proxy in prod).
+  Set to an absolute origin (e.g. `https://api.example.com`) for cross-origin; backend must allow it via `CLIENT_ORIGIN` (CORS).
+- **`VITE_API_PROXY_TARGET`** — dev-only Vite proxy target. **Default `http://localhost:4000`**. `/api` and `/socket.io` (ws) are proxied there.
+  With `VITE_API_URL` empty, the app talks to same-origin `/api` + `/socket.io`. See `client/.env.example`.
+- No frontend secrets. (Backend secrets live in `server/.env`, never committed.)
+
+### Run the checks
 ```bash
-npm run verify:db                          # counts, indexes, FK check (PASS/FAIL)
-(cd server && npx prisma db seed) && npm run verify:db   # re-seed: must still be 5/50
-curl localhost:4000/api/health             # {"status":"ok","dailyRateEgp":10}
+npm run typecheck --prefix client        # tsc -b --noEmit
+npm run lint --prefix client             # eslint .   (0 errors; 2 known warnings)
+npm test --prefix client                 # vitest run (all green)
+npm run build --prefix client            # production build
+# backend
+npm test --prefix server                 # vitest run (builds throwaway prisma/test.db; never touches dev.db)
 npm run typecheck --prefix server
-npm run typecheck --prefix client
+npm run verify:db                        # DB invariants
+npm run typecheck                        # root convenience
+# optional real-backend e2e (needs `npm run dev` + seeded DB):
+npm run e2e:phase3 --prefix client       # PARKING_API_ORIGIN to override origin (default http://localhost:4000)
 ```
-Manual: open http://localhost:5173, register a user (should land on `/app` and list 5 locations),
-log in as the seed admin (should land on `/admin`). A USER token calling `GET /api/admin/ping` must return 403.
+
+## API
+Endpoint reference: [`server/API.md`](server/API.md). JSON in/out, `Authorization: Bearer <jwt>`,
+errors `{ "error": { "code", "message" } }`; 400 `VALIDATION_ERROR`/`BAD_JSON`, 401 `UNAUTHORIZED`, 403 `FORBIDDEN`,
+404 `NOT_FOUND`, 409 conflicts, 500 `INTERNAL`. Paged lists return `{items,total,page,pageSize}`.
+
+**Client-wired endpoints (every client call matches server/API.md; verified):**
+- Auth/profile: `POST /auth/register`, `POST /auth/login`, `GET /auth/me`, `POST /auth/logout`, `GET/PATCH /users/me`, `GET/PATCH /cars/me`.
+- Locations/spaces: `GET /locations`, `GET /locations/map`, `GET /locations/:id`, `GET /locations/:id/spaces`, `GET /spaces/:id`.
+- Bookings: `POST /bookings {spaceId}`, `GET /bookings?status=`, `GET /bookings/:id`, `PATCH /bookings/:id/cancel`, `PATCH /bookings/:id/complete`.
+- Admin (`/admin`, role ADMIN): `GET /admin/dashboard`, `GET /admin/locations`, `GET /admin/locations/:id`, `GET /admin/bookings(/active|completed|cancelled)`,
+  `GET /admin/bookings/:id`, `GET /admin/parking-activity`, `GET /admin/transactions`, `GET /admin/users`, `GET /admin/cars`, `GET /admin/activity`,
+  `PATCH /admin/spaces/:id/close`, `PATCH /admin/spaces/:id/reopen`, `GET /admin/simulation/status`.
+  (The client wires dashboard/parking-activity/bookings/transactions/users/cars/activity + close/reopen; simulation status is available server-side.)
+
+**Socket.IO** (`io(url,{auth:{token}})`, server-assigned rooms `user:<id>`/`spaces`/`admin`, `location:subscribe`/`unsubscribe`):
+`booking:created`/`booking:cancelled`/`booking:completed`, `parking:space-status-updated`, `parking:space-closed`, `parking:space-reopened`, after-commit, notifications-only; refetch on reconnect.
 
 ## Architecture
-Modular monolith, one deployable backend. `server/src/modules/<name>/` holds each domain:
-auth, users, cars, locations, spaces, bookings, pricing, admin, activity-logs, simulation, realtime.
-Layers: routes → services → Prisma (`db/prisma.ts`). Cross-cutting: `middleware/` (auth, role, validation,
-errors), `shared/` (constants, errors), `config/env.ts` (zod-validated env).
-Client: `features/{auth,user,admin}`, separate `layouts/`, `guards/` (UX only; backend enforces security).
-Dev proxy: Vite forwards `/api` and `/socket.io` to :4000.
+`server/src/modules/<name>/`: auth, users, cars, locations, spaces, bookings, pricing, admin, activity-logs, simulation, realtime.
+routes → services → Prisma. Cross-cutting `middleware/` (auth, role, validation, errors), `shared/`, `config/env.ts` (zod-validated).
+Client `features/{auth,admin,active-booking,booking-create,parking-scene,realtime,spaces,locations,map,history,profile,...}`, `pages/`, `layouts/`, `guards/`, `shared/`, `api/`, `lib/`.
+Dev proxy: Vite forwards `/api` + `/socket.io` to :4000.
 
-Key decisions: public registration always creates `USER` (admin only via seed); user + car are created in one
-nested write; ACTIVE-booking uniqueness is a SQLite partial unique index (Prisma can't model it); bookings use
-`onDelete: Restrict` and store name snapshots to preserve history; simulation will be in-memory/separate and never
-written as bookings; current daily rate comes from `DAILY_RATE_EGP` and is snapshotted per booking in Phase 2.
-
-## Requirements → implementation checklist
-| Requirement | Status |
-|---|---|
-| React+Vite, Express, SQLite, Prisma, JWT+bcrypt, Socket.IO, Leaflet deps | Written, unverified |
-| Roles USER/ADMIN, backend enforcement (`requireAuth`/`requireRole`) | Written, unverified |
-| Space status AVAILABLE/OCCUPIED/CLOSED; booking ACTIVE/COMPLETED/CANCELLED (enums) | Schema written, unverified |
-| Unique email, unique Car.userId, unique (locationId, spaceCode) | Schema written, unverified |
-| One ACTIVE booking per user / per space (DB level) | SQL written; must be appended to migration (step 3) |
-| Booking snapshot fields (dailyRateAtBooking, duration, billableDays, finalCost) | Schema written |
-| Pricing formula `ceil(seconds/86400)*rate` | `pricing.service.ts` written, no tests run |
-| Car name "Mohamed's Car" | `cars.service.ts`, used at registration |
-| Seed: 5 demo locations x 10 spaces, idempotent, admin from env | Written, unverified |
-| Env example, scripts, README | Done |
-| Booking / cancel / complete workflows, dashboards, map, simulation | **Phase 2+ (not in this phase)** |
-| Booking transaction logic, 60s window (cancel <=60, complete >60) | Constants defined only; Phase 2 |
+**Invariants:** same-space race → `UPDATE ... WHERE id=? AND status='AVAILABLE'` + conditional update; one ACTIVE per user/space via partial unique indexes;
+cancel vs complete race → conditional update; events after commit; **integer EGP**, no floats; `ceil(seconds/86400)*rate`; cancel `ms<=60000`, complete `ms>60000` (server clock);
+cancel → `finalCost=null`, complete → snapshot rate; close blocked on OCCUPIED/active booking; ADMIN-only `/admin` (`requireAuth`+`requireRole`); no `passwordHash` in responses.
+A USER token calling `GET /api/admin/ping` (or any `/admin/*`) returns **403**. Non-owner booking access returns **404** (hides existence).
 
 ## Known limitations
-- Never executed; expect possible typing/config fixes on first run.
-- No migration committed (must be generated locally, see step 3).
-- Email stored lowercased; no password reset, rate limiting, or refresh tokens.
-- Demo coordinates/addresses are placeholders.
-
-## Phase 2 tasks
-1. Booking service: transactional create (check AVAILABLE, no ACTIVE booking, rely on partial unique indexes, snapshot rate/names).
-2. Cancel (<=60s, server time) and complete (>60s) endpoints using `pricing.service`.
-3. Socket.IO emits after commit; user booking screen with live timer; Leaflet map.
-4. Tests for boundary cases at 60s and race conditions.
+- **No payment processing.** `totalBilledEgp` / `finalCost` are lifecycle cost records, not payments. No refunds.
+- **Stateless JWT**; logout discards the client token; no server revocation, refresh tokens, password reset, or rate limiting.
+- **No server-side occupancy time-series**; AdminOverview history is a client rolling buffer.
+- **Admin Simulation** is a client-only demo; backend `/admin/simulation/status` is a boundary stub.
+- **Demo data** locations/coordinates are placeholders, not verified real facilities. OSM tiles are external.
+- **Occupancy `parking-activity`** (current) + dashboard snapshot are live; not a historical log.
+- Frontend guards are UX only; **backend always enforces authz**. ADMIN role only via seed; no ADMIN self-assignment; profile PATCH only `name`.
+- SQLite single-writer; in-process write queue; run a single backend process. `totalBilledEgp` etc. read from committed snapshots.
 
 ---
-# Phase 2 — Backend, auth & booking engine
 
-Endpoint reference: [`server/API.md`](server/API.md).
-
-## Run the tests
-```bash
-cd server
-npm install            # picks up vitest, supertest, socket.io-client
-npm test               # builds a throw-away prisma/test.db (db push + partial indexes) and runs all suites
-```
-Tests use an injectable clock (`src/shared/clock.ts`), so the 0 s / 59 s / 60 s / 60.001 s boundaries run instantly.
-Suites: `pricing`, `auth`, `bookings` (create, concurrency, cancel, complete, saved rate, reads), `admin`, `realtime`.
-They never touch `dev.db`. If `db push` fails inside `globalSetup`, run its two commands by hand to see the error.
-
-## Try it by hand
-```bash
-npm run dev:server
-curl -s localhost:4000/api/auth/register -H 'content-type: application/json' -d '{"name":"Mohamed Ali","email":"mo@test.com","password":"password123"}'
-# copy the token, then:
-curl -s localhost:4000/api/locations -H "Authorization: Bearer $TOKEN"
-curl -s -X POST localhost:4000/api/bookings -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' -d '{"spaceId":"<a space id>"}'
-curl -s -X PATCH localhost:4000/api/bookings/<id>/cancel -H "Authorization: Bearer $TOKEN"
-```
-
-## How the invariants are enforced
-- **Same space, two users:** `UPDATE ... WHERE id=? AND status='AVAILABLE'` inside a transaction; only one request sees `count = 1`, the rest get 409.
-- **One ACTIVE booking per user / per space:** pre-check for a clear error, plus the partial unique indexes as the hard guarantee (a violation is mapped to 409).
-- **Cancel vs complete races:** both use `UPDATE ... WHERE id=? AND status='ACTIVE'`; the loser gets 409.
-- **Write queue:** in-process, one write transaction at a time (SQLite is single-writer) with retry on lock errors; this is stability, not correctness (see `db/transaction.ts`).
-- **Events:** published after commit via `modules/realtime/events.ts`; failures to publish never fail the request.
-- **Money:** integer EGP, integer math. SQLite has no DECIMAL type; integers avoid float rounding entirely.
-
-## Phase 2 requirements checklist (all UNVERIFIED until you run `npm test`)
-| Requirement | Where |
-|---|---|
-| Register/login/me/logout, bcrypt, JWT, roles | `modules/auth`, `middleware/auth.ts` |
-| Profile update (name only), own-car only, no ADMIN self-assignment | `modules/users`, `modules/cars` |
-| Locations/map/spaces APIs | `modules/locations`, `modules/spaces` |
-| Admin close/reopen with transition rules | `spaces/space-admin.service.ts` |
-| Transactional booking creation + race protection | `bookings/bookings.service.ts` |
-| Cancel (<=60s) / Complete (>60s), server time | same |
-| Pricing from saved rate | `pricing/pricing.service.ts` |
-| Admin monitoring APIs + transaction history | `modules/admin` |
-| Activity logs (register, booking x3, close, reopen) | `activity-logs`, written inside the same transaction |
-| Authenticated sockets, rooms, post-commit events | `modules/realtime` |
-| Simulation boundary (stub only) | `modules/simulation` |
-| Tests | `server/tests/*` |
-
-## Known limitations / decisions to review
-- No migration changes were needed for Phase 2, only a schema comment (cancelled bookings keep `finalCost = null`).
-- Non-owner access to a booking returns **404**, not 403 (hides existence).
-- Eligibility uses exact milliseconds; `durationSeconds` rounds **up**. At e.g. 60.5 s cancel is rejected and complete is allowed.
-- JWT logout does not revoke the token. No refresh tokens, rate limiting, or password reset.
-- `setCurrentDailyRate` exists but there is no admin endpoint to change the rate yet (not in the Phase 2 list).
-- The write queue is per-process; run a single backend process with SQLite.
-- A few lines in `tsc` output were checked only against missing-package noise; real typing issues may surface at first `npm run typecheck`.
+Endpoint reference: [`server/API.md`](server/API.md). Original phase docs under `docs/`.

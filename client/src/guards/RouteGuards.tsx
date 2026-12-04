@@ -1,19 +1,24 @@
-import { Navigate, Outlet } from "react-router-dom";
+import { Navigate, Outlet, useLocation } from "react-router-dom";
 import { useAuth } from "../features/auth/AuthContext";
+import { LoadingState } from "../shared/ui";
 import type { Role } from "../shared/types";
 
-// UX-only guards. Real security is enforced by the backend.
-export function RequireRole({ role }: { role: Role }) {
+const homeFor = (role: Role) => (role === "ADMIN" ? "/admin" : "/app/locations");
+
+/** Requires an authenticated user with the given role; a wrong role is redirected home. */
+export function RoleRoute({ role }: { role: Role }) {
   const { user, loading } = useAuth();
-  if (loading) return <p className="center">Loading…</p>;
-  if (!user) return <Navigate to="/login" replace />;
-  if (user.role !== role) return <Navigate to={user.role === "ADMIN" ? "/admin" : "/app"} replace />;
+  const location = useLocation();
+  if (loading) return <LoadingState label="Checking your session…" />;
+  if (!user) return <Navigate to="/login" replace state={{ from: location.pathname }} />;
+  if (user.role !== role) return <Navigate to={homeFor(user.role)} replace />;
   return <Outlet />;
 }
 
-export function RedirectIfAuthed() {
+/** Login/register are only for guests; authenticated users go to their home. */
+export function GuestRoute() {
   const { user, loading } = useAuth();
-  if (loading) return <p className="center">Loading…</p>;
-  if (user) return <Navigate to={user.role === "ADMIN" ? "/admin" : "/app"} replace />;
+  if (loading) return <LoadingState label="Checking your session…" />;
+  if (user) return <Navigate to={homeFor(user.role)} replace />;
   return <Outlet />;
 }
