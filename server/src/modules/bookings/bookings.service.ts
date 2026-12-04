@@ -132,7 +132,8 @@ export async function completeBooking(userId: string, bookingId: string) {
 
 // ---------- reads (own bookings only) ----------
 export async function listMyBookings(userId: string, status?: string) {
-  const where = { userId, ...(status === "ACTIVE" || status === "COMPLETED" || status === "CANCELLED" ? { status } : {}) } as const;
+  const where: Prisma.BookingWhereInput = { userId };
+  if (status === "ACTIVE" || status === "COMPLETED" || status === "CANCELLED") where.status = status;
   const rows = await prisma.booking.findMany({ where, orderBy: { startedAt: "desc" } });
   const now = nowDate();
   return rows.map((b) => toBookingDto(b, now));
