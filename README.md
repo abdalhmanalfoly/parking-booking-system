@@ -7,7 +7,7 @@ Local-first modular monolith: **React + Vite + TypeScript client**, **Express + 
 > on 2026-12-04. No claim here is made for anything not executed. Full evidence:
 > [`docs/audit/TEST-REPORT.md`](docs/audit/TEST-REPORT.md).
 
-- **Backend tests:** `npm test --prefix server` → **59 passed (6 suites)** (`pricing`, `auth`, `bookings`, `admin`, `realtime`, `simulation`).
+- **Backend tests:** `npm test --prefix server` → **63 passed (7 suites)** (`pricing`, `auth`, `bookings`, `admin`, `realtime`, `simulation`, `origins`).
 - **Server typecheck + build:** `npm run typecheck --prefix server` and `npm run build --prefix server` → **both pass** (a pre-existing type error was fixed in this branch).
 - **Client typecheck:** `npm run typecheck --prefix client` → **0 errors**.
 - **Client lint:** `npm run lint --prefix client` → **0 errors** (2 pre-existing `react-refresh/only-export-components` warnings in `AuthContext.tsx`).
@@ -35,7 +35,8 @@ npm run install:all          # server + client
 # 2. configure server
 cp server/.env.example server/.env
 #   edit server/.env: set a long random JWT_SECRET and SEED_ADMIN_PASSWORD
-#   DATABASE_URL="file:./dev.db" (default), PORT=4000, CLIENT_ORIGIN=http://localhost:5173
+#   DATABASE_URL="file:./dev.db" (default), HOST=0.0.0.0, PORT=4000,
+#   CLIENT_ORIGIN="http://localhost:5173,http://127.0.0.1:5173" (comma-separated allow-list)
 
 # 3. database (migration is committed in server/prisma/migrations/)
 npm run db:init              # prisma migrate dev + db seed (5 locations, 50 spaces, admin from env)
@@ -55,6 +56,24 @@ cd server && npx prisma migrate reset --force   # drop + re-migrate + re-seed
 ```
 Re-seeding without wiping (`npm run db:seed --prefix server`) is idempotent and never resets a live space status.
 Audit and e2e checks use **separate throwaway DB files**, so `dev.db` is never modified by tests.
+
+## LAN / multi-device development (same Wi-Fi)
+Backend binds `HOST=0.0.0.0` and Vite binds `0.0.0.0`, so other phones/PCs on the same network can use the app.
+One command starts both services in separate windows and prints the local + LAN URLs:
+```bat
+run_all.bat
+```
+It reads the ports from the project (`server/.env` `PORT`, Vite port), detects the active LAN IPv4, and adds
+`http://<LAN-IP>:5173` to the **backend process** allow-list (`CLIENT_ORIGIN`) for that run. The `.env` file is not edited.
+Both Admin and User use the same URL and the same backend/SQLite/Socket.IO server; access is still controlled by login/roles.
+
+- **Recommended client setup:** leave `VITE_API_URL` empty. Devices call the same origin they loaded the app from
+  (`http://<LAN-IP>:5173/api` + `/socket.io`) and Vite proxies to `http://127.0.0.1:4000`, so no LAN IP is hardcoded.
+- **Firewall:** allow inbound TCP 4000 + 5173 on the **Private** profile only (commands in the launcher output and in
+  [`docs/LAN-SETUP.md`](docs/LAN-SETUP.md)). Never expose these ports to the public internet.
+- **CORS stays an explicit allow-list.** `CLIENT_ORIGIN` accepts a comma-separated list and rejects `"*"`.
+- Details / troubleshooting: [`docs/LAN-SETUP.md`](docs/LAN-SETUP.md). What was actually tested:
+  [`docs/LAN-VERIFICATION.md`](docs/LAN-VERIFICATION.md).
 
 ## Frontend (client/)
 React 18 + Vite 5 + TypeScript 5.9, **react-router-dom**, **@tanstack/react-query**, **socket.io-client**, Leaflet.
@@ -86,8 +105,9 @@ events are notifications only, never trusted; refetch on reconnect). Auth = bear
 ### Frontend configuration (environment variables)
 - **`VITE_API_URL`** — backend origin for REST `/api` + Socket.IO. **Default empty = same origin** (Vite dev proxy in dev; reverse proxy in prod).
   Set to an absolute origin (e.g. `https://api.example.com`) for cross-origin; backend must allow it via `CLIENT_ORIGIN` (CORS).
-- **`VITE_API_PROXY_TARGET`** — dev-only Vite proxy target. **Default `http://localhost:4000`**. `/api` and `/socket.io` (ws) are proxied there.
-  With `VITE_API_URL` empty, the app talks to same-origin `/api` + `/socket.io`. See `client/.env.example`.
+- **`VITE_API_PROXY_TARGET`** — dev-only Vite proxy target. **Default `http://127.0.0.1:4000`**. `/api` and `/socket.io` (ws) are proxied there.
+  With `VITE_API_URL` empty, the app talks to same-origin `/api` + `/socket.io`, which is what makes LAN access work without
+  hardcoding the host's LAN IP. `127.0.0.1` avoids an IPv6 `::1` mismatch with the IPv4-bound backend. See `client/.env.example`.
 - No frontend secrets. (Backend secrets live in `server/.env`, never committed.)
 
 ### Run the checks
