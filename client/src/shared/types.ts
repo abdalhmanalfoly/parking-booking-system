@@ -139,7 +139,8 @@ export interface AdminTransaction {
   car: string;
   startedAt: string;
   endedAt: string | null;
-  durationSeconds: number;
+  /** Null for CANCELLED bookings: cancellation is free and has no parking duration. */
+  durationSeconds: number | null;
   billableDays: number | null;
   dailyRateAtBooking: number;
   finalCost: number | null;

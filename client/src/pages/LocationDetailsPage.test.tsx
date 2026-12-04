@@ -40,8 +40,9 @@ function renderDetails(authOverrides = {}, queryClient?: QueryClient) {
   );
 }
 
-function mockBase(overrides: { verifyStatus?: string; create?: () => Response } = {}) {
+function mockBase(overrides: { verifyStatus?: string; create?: () => Response; dailyRateEgp?: number } = {}) {
   return mockFetch((url, init) => {
+    if (url.endsWith("/api/health")) return jsonResponse({ status: "ok", dailyRateEgp: overrides.dailyRateEgp ?? 10 });
     if (url.endsWith("/api/locations/loc-1")) return jsonResponse({ location });
     if (url.endsWith("/api/locations/loc-1/spaces")) return jsonResponse({ spaces });
     if (url.endsWith("/api/spaces/space-1")) {
@@ -100,6 +101,18 @@ describe("LocationDetailsPage", () => {
     expect(within(panel).getByText("Booking starts immediately")).toBeVisible();
     expect(within(panel).getByText("10 EGP per started 24-hour period")).toBeVisible();
     expect(within(panel).getByText("Billing begins at confirmation")).toBeVisible();
+  });
+
+  it("shows the server-configured daily rate, not a hardcoded value", async () => {
+    mockBase({ dailyRateEgp: 25 });
+    const user = userEvent.setup();
+    renderDetails();
+
+    await user.click(await screen.findByRole("button", { name: /S01/ }));
+
+    const panel = screen.getByRole("region", { name: "Confirm booking" });
+    expect(await within(panel).findByText("25 EGP per started 24-hour period")).toBeVisible();
+    expect(within(panel).queryByText("10 EGP per started 24-hour period")).not.toBeInTheDocument();
   });
 
   it("re-verifies availability and submits exactly once, then navigates to the active booking", async () => {

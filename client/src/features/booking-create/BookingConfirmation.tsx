@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { isApiError } from "../../shared/api";
 import { Link } from "react-router-dom";
 import { profileApi } from "../../api/profile";
+import { systemApi } from "../../api/system";
 import { queryKeys } from "../../lib/query";
 import { useAuth } from "../auth/AuthContext";
 import { Button, Notice } from "../../shared/ui";
@@ -13,7 +14,6 @@ import { useCreateBooking } from "./useCreateBooking";
 import { BookingScene } from "./BookingScene";
 
 const BOOKING_STARTS_IMMEDIATELY = "Booking starts immediately";
-const DAILY_RATE_MESSAGE = `${formatEgp(10)} per started 24-hour period`; // "10 EGP per started 24-hour period"
 const BILLING_BEGINS_MESSAGE = "Billing begins at confirmation";
 const NO_CAR_MESSAGE =
   "No car is associated with your account, so you can't book a space. Add a car to your account first.";
@@ -34,6 +34,18 @@ export interface BookingConfirmationProps {
 export function BookingConfirmation({ location, space, spaces, onBack }: BookingConfirmationProps) {
   const { user } = useAuth();
   const authCar: Car | null = user?.car ?? null;
+
+  // The rate is server configuration (`DAILY_RATE_EGP`), never hardcoded in the UI.
+  const healthQuery = useQuery({
+    queryKey: queryKeys.health,
+    queryFn: systemApi.health,
+    staleTime: 60_000,
+    retry: false,
+  });
+  const dailyRateMessage =
+    healthQuery.data === undefined
+      ? "Daily rate per started 24-hour period"
+      : `${formatEgp(healthQuery.data.dailyRateEgp)} per started 24-hour period`;
 
   // Fallback when the auth profile doesn't carry a car: fetch GET /cars/me. 404 -> no car.
   const carQuery = useQuery({
@@ -82,7 +94,7 @@ export function BookingConfirmation({ location, space, spaces, onBack }: Booking
 
       <ul className="booking-terms">
         <li><Icon name="check" />{BOOKING_STARTS_IMMEDIATELY}</li>
-        <li><Icon name="money" />{DAILY_RATE_MESSAGE}</li>
+        <li><Icon name="money" />{dailyRateMessage}</li>
         <li><Icon name="info" />{BILLING_BEGINS_MESSAGE}</li>
       </ul>
 

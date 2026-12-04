@@ -34,6 +34,7 @@ export function useLiveElapsedSeconds(booking: Booking): number {
   if (!isActive) return booking.elapsedSeconds;
 
   const base = Number.isFinite(anchor.base) ? anchor.base : 0;
-  const ticked = Math.floor((now - anchor.at) / 1000);
+  // Initial state can be captured a hair before the anchor; never subtract a second.
+  const ticked = Math.max(0, Math.floor((now - anchor.at) / 1000));
   return Math.max(0, base + ticked);
 }

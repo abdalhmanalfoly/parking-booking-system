@@ -6,6 +6,7 @@ import type { BookingStatus } from "../shared/types";
  * invalidating `["locations"]` refreshes the list, every detail page and every spaces grid.
  */
 export const queryKeys = {
+  health: ["health"] as const,
   me: ["me"] as const,
   locations: ["locations"] as const,
   mapLocations: ["locations", "map"] as const,

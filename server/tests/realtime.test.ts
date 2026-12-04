@@ -66,6 +66,50 @@ describe("socket rooms & events", () => {
     expect(bobGotBooking).toBe(false);
   });
 
+  it("admin monitoring receives the full booking lifecycle and space close/reopen", async () => {
+    const admin = await makeAdmin();
+    const alice = await register("Alice", "alice-lifecycle@test.com");
+    const sAdmin = await open(admin.token);
+    const sAlice = await open(alice.token);
+
+    // create -> admin gets booking:created
+    const sid1 = await spaceId("T1", "S01");
+    const created = next(sAdmin, "booking:created");
+    const r1 = await book(alice.token, sid1);
+    expect((await created).booking.id).toBe(r1.body.booking.id);
+
+    // cancel -> admin gets booking:cancelled
+    const cancelled = next(sAdmin, "booking:cancelled");
+    expect((await cancel(alice.token, r1.body.booking.id)).status).toBe(200);
+    expect((await cancelled).booking.status).toBe("CANCELLED");
+
+    // create -> complete after 60s -> admin gets booking:completed
+    const sid2 = await spaceId("T1", "S02");
+    const created2 = next(sAdmin, "booking:created");
+    const r2 = await book(alice.token, sid2);
+    await created2;
+    clock.at(T0 + 61 * SEC);
+    const completed = next(sAdmin, "booking:completed");
+    expect((await complete(alice.token, r2.body.booking.id)).status).toBe(200);
+    expect((await completed).booking.id).toBe(r2.body.booking.id);
+
+    // close -> admin gets space-closed + status update; any user sees the status update
+    const userSpaceUpdate = next(sAlice, "parking:space-status-updated");
+    const closed = next(sAdmin, "parking:space-closed");
+    const closedStatus = next(sAdmin, "parking:space-status-updated");
+    const closeRes = await request(app).patch(`/api/admin/spaces/${sid1}/close`).set({ Authorization: `Bearer ${admin.token}` });
+    expect(closeRes.status).toBe(200);
+    expect((await closed).status).toBe("CLOSED");
+    expect((await closedStatus).status).toBe("CLOSED");
+    expect((await userSpaceUpdate).status).toBe("CLOSED");
+
+    // reopen -> admin and users get the reopen event
+    const reopened = next(sAlice, "parking:space-reopened");
+    const reopenRes = await request(app).patch(`/api/admin/spaces/${sid1}/reopen`).set({ Authorization: `Bearer ${admin.token}` });
+    expect(reopenRes.status).toBe(200);
+    expect((await reopened).status).toBe("AVAILABLE");
+  });
+
   it("a non-admin socket cannot join the admin room and never receives admin-only traffic", async () => {
     const admin = await makeAdmin();
     const alice = await register("Alice", "alice@test.com");

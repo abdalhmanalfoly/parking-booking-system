@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { AdminOverview } from "./AdminOverview";
 import { AdminSpaces } from "./AdminSpaces";
 import { AdminSimulation } from "./AdminSimulation";
+import { AdminTransactions } from "./AdminTransactions";
 import { jsonResponse, mockFetch, renderWithProviders } from "../../test/utils";
 
 const locations = [
@@ -97,6 +98,63 @@ describe("admin dashboards", () => {
         expect.objectContaining({ method: "PATCH" })
       )
     );
+  });
+
+  it("transactions show a cancelled booking with no duration instead of 0s", async () => {
+    mockFetch((url) => {
+      if (url.includes("/api/admin/transactions")) {
+        return jsonResponse({
+          items: [
+            {
+              bookingId: "b-cancelled",
+              user: { id: "u1", name: "Cancel User", email: "cancel@example.com" },
+              status: "CANCELLED",
+              location: "L1",
+              spaceCode: "S01",
+              car: "Cancel's Car",
+              startedAt: "2026-01-01T10:00:00.000Z",
+              endedAt: "2026-01-01T10:00:30.000Z",
+              durationSeconds: null,
+              billableDays: null,
+              dailyRateAtBooking: 10,
+              finalCost: null,
+            },
+            {
+              bookingId: "b-completed",
+              user: { id: "u2", name: "Done User", email: "done@example.com" },
+              status: "COMPLETED",
+              location: "L1",
+              spaceCode: "S02",
+              car: "Done's Car",
+              startedAt: "2026-01-01T10:00:00.000Z",
+              endedAt: "2026-01-01T10:01:05.000Z",
+              durationSeconds: 65,
+              billableDays: 1,
+              dailyRateAtBooking: 10,
+              finalCost: 10,
+            },
+          ],
+          total: 2,
+          page: 1,
+          pageSize: 20,
+        });
+      }
+      return jsonResponse({}, 404);
+    });
+
+    renderWithProviders(<AdminTransactions />);
+
+    const rows = await screen.findAllByTestId("admin-transaction-row");
+    const cancelled = within(rows[0]);
+    expect(cancelled.getByText("Cancelled")).toBeVisible();
+    // Duration, days and final cost are all absent for a cancelled booking.
+    expect(cancelled.getAllByText("—")).toHaveLength(3);
+    expect(cancelled.queryByText("0s")).not.toBeInTheDocument();
+
+    const completed = within(rows[1]);
+    expect(completed.getByText("1m 5s")).toBeVisible();
+    // Rate and final cost are both 10 EGP on this completed row.
+    expect(completed.getAllByText("10 EGP")).toHaveLength(2);
   });
 
   it("simulation can be paused, resumed and reset", async () => {

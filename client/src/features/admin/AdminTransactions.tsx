@@ -61,7 +61,9 @@ export function AdminTransactions() {
                     <td data-label="Status" className="cell-status"><StatusBadge status={tx.status} /></td>
                     <td data-label="Location">{tx.location}</td>
                     <td data-label="Space" className="cell-code">{tx.spaceCode}</td>
-                    <td data-label="Duration" className="is-num">{formatDuration(tx.durationSeconds)}</td>
+                    <td data-label="Duration" className="is-num">
+                      {tx.durationSeconds === null ? "—" : formatDuration(tx.durationSeconds)}
+                    </td>
                     <td data-label="Days" className="is-num">{tx.billableDays ?? "—"}</td>
                     <td data-label="Rate" className="is-num">{formatEgp(tx.dailyRateAtBooking)}</td>
                     <td data-label="Final cost" className="is-num">{tx.finalCost !== null ? formatEgp(tx.finalCost) : "—"}</td>
